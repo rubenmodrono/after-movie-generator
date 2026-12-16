@@ -1,0 +1,32 @@
+name: Aftermovie Phase 1 - Audit & Check
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'src/**'
+      - 'config.yaml'
+      - 'work/scenes_meta.json'
+  workflow_dispatch:
+
+jobs:
+  check-pipeline:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install FFmpeg & dependencies
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          pip install -r requirements.txt
+
+      - name: Validate config and Python syntax
+        run: |
+          python -m py_compile src/*.py
+          python -c "import yaml; c=yaml.safe_load(open('config.yaml', encoding='utf-8')); print('Config OK:', c['project']['name'])"

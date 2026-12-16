@@ -1,0 +1,16 @@
+# Videos en bruto (pesados)
+input/raw_videos/*.mp4
+input/raw_videos/*.mov
+input/raw_videos/*.mkv
+input/raw_videos/*.avi
+
+# Temporales y renders pesados
+work/clips_slowmo/
+work/clips_upscaled/
+output/*.mp4
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
