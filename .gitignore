@@ -20,6 +20,7 @@ work/scenes_meta.json
 work/concat.txt
 work/titles.ass
 work/patch_*
+work/v3_*
 work/all_scenes_cache.json
 output/*.mp4
 

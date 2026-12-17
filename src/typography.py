@@ -39,6 +39,9 @@ def generate_ass(config_path: str = "config.yaml", total_duration: float = 30.0)
     if outro_sub:
         outro_text += f"\\N{{\\fs{sub_size}\\b0\\i1\\c&H00E6E6E6&}}{outro_sub}"
 
+    outline_w = 6 if is_final else 3
+    shadow_w = 3 if is_final else 2
+
     ass = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {w}
@@ -46,7 +49,7 @@ PlayResY: {h}
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Center,{font_name},{fsize},&H00FFFFFF,&H000000FF,&H90000000,&H80000000,1,0,0,0,100,100,3,0,1,2,1,5,60,60,0,1
+Style: Center,{font_name},{fsize},&H00FFFFFF,&H000000FF,&H00000000,&H80000000,1,0,0,0,100,100,2,0,1,{outline_w},{shadow_w},5,60,60,0,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text

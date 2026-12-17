@@ -62,6 +62,6 @@ typography:
   outro_title: "Thanks for Dancing..."
   outro_subtitle: "See you soon"
   font_color: "white"
-  font_size_draft: 48
-  font_size_final: 96
+  font_size_draft: 62
+  font_size_final: 124
   safe_zone_margin_y: 220
