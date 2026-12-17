@@ -245,13 +245,35 @@ def main():
     if "h264_nvenc" in gpu_enc:
         codec = "h264_nvenc"
 
+    upscaled_dir = work_dir / "clips_upscaled"
     existing_norm = sorted(norm_dir.glob("*.mp4"))
+    existing_upscaled = sorted(upscaled_dir.glob("*.mp4"))
+    local_4k = Path("output/aftermovie_4k_final.mp4")
+    drive_4k = Path(args.existing_4k)
+    existing_4k_path = drive_4k if drive_4k.exists() else local_4k
+
+    if len(existing_norm) < 42 and not existing_4k_path.exists() and len(existing_upscaled) >= 42:
+        print(f"[PATCH] Encontrados {len(existing_upscaled)} clips 4K en {upscaled_dir}; normalizando {42 - len(existing_norm)} faltantes en {norm_dir}...", flush=True)
+        norm_dir.mkdir(parents=True, exist_ok=True)
+        timescale_tmp = probe_timescale(existing_norm[0]) if existing_norm else 15360
+        enc_args_tmp = build_encode_args(codec, crf, timescale_tmp)
+        vf_norm_tmp = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},fps={fps},format=yuv420p{eq_filter}"
+        for idx_u, up_p in enumerate(existing_upscaled, 1):
+            dst_n = norm_dir / up_p.name
+            if dst_n.exists() and dst_n.stat().st_size > 10_000:
+                continue
+            print(f"[PATCH NORM {idx_u}/{len(existing_upscaled)}] {up_p.name}", flush=True)
+            subprocess.run([
+                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                "-i", str(up_p), "-vf", vf_norm_tmp, *enc_args_tmp, "-pix_fmt", "yuv420p", "-an", str(dst_n),
+            ], check=True)
+        existing_norm = sorted(norm_dir.glob("*.mp4"))
+
     use_existing_4k_split = len(existing_norm) < 42
 
     if use_existing_4k_split:
-        existing_4k_path = Path(args.existing_4k)
         assert existing_4k_path.exists(), (
-            f"No hay work/clips_norm/ completo ni existe {existing_4k_path}. "
+            f"No hay work/clips_norm/ completo ni existe {drive_4k} ni {local_4k}. "
             "Ejecuta el playbook completo una vez para generar el 4K base."
         )
         print(f"[PATCH] Sesión nueva detectada: reutilizando bloque central de {existing_4k_path} con -c:v copy...", flush=True)
