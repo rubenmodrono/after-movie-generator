@@ -11,10 +11,15 @@ work/clips_trimmed/
 work/clips_slowmo/
 work/clips_upscaled/
 work/clips_norm/
+work/clips_extra_trimmed/
+work/clips_extra_slowmo/
+work/clips_extra_upscaled/
+work/clips_extra_norm/
 work/discarded/
 work/scenes_meta.json
 work/concat.txt
 work/titles.ass
+work/patch_*
 work/all_scenes_cache.json
 output/*.mp4
 
