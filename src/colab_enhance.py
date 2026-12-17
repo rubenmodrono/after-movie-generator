@@ -5,6 +5,7 @@ import math
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import cv2
@@ -302,27 +303,34 @@ def main():
     print(f"[COLAB] Dispositivo: {device} | Encoder: {' '.join(encode_args)}")
 
     # --- Fase A: RIFE slow-motion ---
-    print("[COLAB] Cargando modelo RIFE...")
+    print("[COLAB] Cargando modelo RIFE...", flush=True)
     rife_model = load_rife_model(Path(args.rife_dir), Path(args.rife_model))
 
     prep_flags: dict[str, bool] = {}
+    t_rife = time.monotonic()
+    total = len(items)
     for idx, item in enumerate(items, 1):
         src = Path(item["trimmed_file"])
         dst_slowmo = slowmo_dir / src.name
         prep_file = prep_dir / src.name
         factor = float(item.get("slowmo_factor", default_factor))
+        pct = (idx / max(total, 1)) * 100.0
 
         if resume and dst_slowmo.exists() and dst_slowmo.stat().st_size > 10_000:
             _, sh, _, _ = probe_video_info(dst_slowmo)
             prep_flags[src.name] = sh >= final_h
-            print(f"[RIFE {idx}/{len(items)}] Saltando (ya existe): {src.name}")
+            print(f"[RIFE {idx}/{total} ({pct:.1f}%)] Saltando (ya existe): {src.name}", flush=True)
         else:
             _, ph, pfps, already_4k = prepare_vertical_clip(src, prep_file, max_h_for_4x=960, target_final_h=final_h)
             prep_flags[src.name] = already_4k
-            print(f"[RIFE {idx}/{len(items)}] {src.name} ({factor}x @ {target_fps}fps)...")
+            print(f"[RIFE {idx}/{total} ({pct:.1f}%)] Procesando {src.name} ({factor}x @ {target_fps}fps)...", flush=True)
             run_rife_clip(rife_model, prep_file, dst_slowmo, pfps, factor, target_fps, encode_args, device)
             if prep_file.exists():
                 prep_file.unlink()
+            elapsed = time.monotonic() - t_rife
+            if idx < total:
+                eta_s = int((elapsed / idx) * (total - idx))
+                print(f"[RIFE {idx}/{total} ({pct:.1f}%)] Listo | ETA fase RIFE: {eta_s // 60}m {eta_s % 60:02d}s", flush=True)
 
         item["slowmo_file"] = dst_slowmo.as_posix()
         meta_path.write_text(json.dumps(items, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -334,7 +342,7 @@ def main():
     # --- Fase B: Real-ESRGAN 4K ---
     from spandrel import ImageModelDescriptor, ModelLoader
 
-    print(f"[COLAB] Cargando Real-ESRGAN ({args.esrgan_weights})...")
+    print(f"[COLAB] Cargando Real-ESRGAN ({args.esrgan_weights})...", flush=True)
     esrgan = ModelLoader(device).load_from_file(args.esrgan_weights)
     assert isinstance(esrgan, ImageModelDescriptor)
     esrgan.to(device).eval()
@@ -342,19 +350,25 @@ def main():
     if use_half:
         esrgan.half()
 
+    t_esr = time.monotonic()
     for idx, item in enumerate(items, 1):
         src_slowmo = Path(item["slowmo_file"])
         dst_up = upscaled_dir / src_slowmo.name
         already_4k = prep_flags.get(src_slowmo.name, False)
+        pct = (idx / max(total, 1)) * 100.0
 
         if resume and dst_up.exists() and dst_up.stat().st_size > 10_000:
-            print(f"[ESRGAN {idx}/{len(items)}] Saltando (ya existe): {src_slowmo.name}")
+            print(f"[ESRGAN {idx}/{total} ({pct:.1f}%)] Saltando (ya existe): {src_slowmo.name}", flush=True)
         elif already_4k:
-            print(f"[ESRGAN {idx}/{len(items)}] Ya es 4K, copiando directo: {src_slowmo.name}")
+            print(f"[ESRGAN {idx}/{total} ({pct:.1f}%)] Ya es 4K, copiando directo: {src_slowmo.name}", flush=True)
             shutil.copy2(src_slowmo, dst_up)
         else:
-            print(f"[ESRGAN {idx}/{len(items)}] Upscaling 4x: {src_slowmo.name}...")
+            print(f"[ESRGAN {idx}/{total} ({pct:.1f}%)] Upscaling 4x: {src_slowmo.name}...", flush=True)
             run_esrgan_clip(esrgan, esrgan.scale, src_slowmo, dst_up, target_fps, encode_args, device, use_half)
+            elapsed = time.monotonic() - t_esr
+            if idx < total:
+                eta_s = int((elapsed / idx) * (total - idx))
+                print(f"[ESRGAN {idx}/{total} ({pct:.1f}%)] Listo | ETA fase 4K: {eta_s // 60}m {eta_s % 60:02d}s", flush=True)
 
         item["upscaled_file"] = dst_up.as_posix()
         meta_path.write_text(json.dumps(items, indent=2, ensure_ascii=False), encoding="utf-8")

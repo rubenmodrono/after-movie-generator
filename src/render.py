@@ -1,7 +1,8 @@
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import os
 import subprocess
+import time
 from pathlib import Path
 import yaml
 from typography import generate_ass
@@ -91,11 +92,24 @@ def run_render(config_path: str = "config.yaml"):
         return f"file '{dst.resolve().as_posix()}'", clip_dur
 
     workers = 2 if codec == "h264_nvenc" else min(4, os.cpu_count() or 2)
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        results = list(pool.map(_norm_item, meta))
+    total_clips = len(meta)
+    results: list[tuple[str, float] | None] = [None] * total_clips
+    print(f"[RENDER] Normalizando {total_clips} clips ({w}x{h} @ {fps}fps, codec={codec})...", flush=True)
 
-    concat_lines = [r[0] for r in results]
-    total_dur = sum(r[1] for r in results)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        future_to_idx = {pool.submit(_norm_item, item): idx for idx, item in enumerate(meta)}
+        done_count = 0
+        for fut in as_completed(future_to_idx):
+            idx = future_to_idx[fut]
+            results[idx] = fut.result()
+            done_count += 1
+            pct = (done_count / max(total_clips, 1)) * 100.0
+            clip_name = Path(meta[idx]["trimmed_file"]).name
+            print(f"[RENDER] Normalizado {done_count}/{total_clips} ({pct:.1f}%): {clip_name}", flush=True)
+
+    final_results = [r for r in results if r is not None]
+    concat_lines = [r[0] for r in final_results]
+    total_dur = sum(r[1] for r in final_results)
 
     concat_file = work_dir / "concat.txt"
     concat_file.write_text("\n".join(concat_lines), encoding="utf-8")
@@ -110,6 +124,7 @@ def run_render(config_path: str = "config.yaml"):
 
     cmd = [
         "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+        "-progress", "pipe:1", "-nostats",
         "-f", "concat", "-safe", "0", "-i", str(concat_file),
         "-stream_loop", "-1", "-i", str(audio_path),
     ]
@@ -137,8 +152,38 @@ def run_render(config_path: str = "config.yaml"):
         str(out_path),
     ]
 
-    subprocess.run(cmd, check=True)
-    print(f"[RENDER] Video generado en {out_path} (duración estimada: {total_dur:.2f}s)")
+    print(f"[RENDER] Ensamblando {out_path} ({total_dur:.2f}s totales)...", flush=True)
+    t0 = time.monotonic()
+    last_log = 0.0
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+    assert proc.stdout is not None
+    error_lines = []
+    for raw_line in proc.stdout:
+        line = raw_line.strip()
+        if line.startswith("out_time_us="):
+            try:
+                cur_sec = int(line.split("=", 1)[1]) / 1_000_000.0
+            except ValueError:
+                continue
+            now = time.monotonic()
+            if (now - last_log) >= 5.0 and total_dur > 0:
+                pct = min(99.9, max(0.0, (cur_sec / total_dur) * 100.0))
+                elapsed = now - t0
+                eta_str = ""
+                if pct > 1.0:
+                    eta_s = int((elapsed / (pct / 100.0)) - elapsed)
+                    eta_str = f" | ETA: {eta_s // 60}m {eta_s % 60:02d}s"
+                print(f"[RENDER] Final: {pct:.1f}% ({cur_sec:.1f}s / {total_dur:.1f}s){eta_str}", flush=True)
+                last_log = now
+        elif line and not any(line.startswith(k) for k in (
+            "frame=", "fps=", "stream_", "bitrate=", "total_size=", "out_time_ms=", "out_time=", "dup_frames=", "drop_frames=", "speed=", "progress="
+        )):
+            error_lines.append(line)
+
+    ret = proc.wait()
+    if ret != 0:
+        raise RuntimeError("FFmpeg error:\n" + "\n".join(error_lines[-20:]))
+    print(f"[RENDER] 100.0% — Video generado en {out_path} (duración estimada: {total_dur:.2f}s)", flush=True)
 
 
 if __name__ == "__main__":
