@@ -1,0 +1,58 @@
+project:
+  name: "Aftermovie_Vertical"
+  mode: "draft"                 # "draft" (1080x1920 rápido en barebone) | "final" (2160x3840 4K)
+  orientation: "vertical"
+
+paths:
+  raw_videos_dir: "input/raw_videos"
+  audio_file: "input/audio/track.mp3"
+  work_dir: "work"
+  output_dir: "output"
+  font_path: "assets/fonts/JetBrainsMono-Bold.ttf"
+
+video:
+  draft_resolution: [1080, 1920]
+  final_resolution: [2160, 3840]
+  fps: 60
+  codec_draft: "libx264"
+  codec_final: "libx264"
+  crf_draft: 24
+  crf_final: 17
+  color_grade:
+    enabled: true
+    contrast: 1.08
+    saturation: 1.06
+    brightness: -0.02
+
+narrative_rules:
+  intro_prefix: "INTRO_"
+  intro_max_clips: 2
+  must_include_prefix: "MUST_"
+  max_highlight_clips: 14
+  raw_clip_duration: 2.2        # Segundos originales antes de slow-mo (0.5x -> ~4.4s finales)
+
+selection:
+  scene_threshold: 27.0
+  min_sharpness: 55.0
+  min_brightness: 18.0
+  max_brightness: 235.0
+  prefer_upper_motion: true     # Bonus a brazos arriba / baile en la mitad superior del encuadre
+
+slowmo:
+  enabled: true
+  factor: 0.5                   # 0.5x = mitad de velocidad
+  backend: "ffmpeg_fallback"    # En barebone: "ffmpeg_fallback" | En Colab T4: "rife"
+
+upscale:
+  enabled: false                # false en barebone; true solo tras pasar por Colab T4
+  backend: "colab_handoff"
+
+typography:
+  enabled: true
+  intro_title: "HAPPY BDAY // AFTERMOVIE"
+  intro_subtitle: "LIVE SESSION"
+  outro_title: "THANKS FOR DANCING"
+  font_color: "white"
+  font_size_draft: 56
+  font_size_final: 112
+  safe_zone_margin_y: 220
