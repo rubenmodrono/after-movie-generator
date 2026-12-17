@@ -1,10 +1,10 @@
 import argparse
+import glob
 import shutil
 import subprocess
 from pathlib import Path
 
 import torch
-import yaml
 
 from colab_enhance import (
     detect_gpu_encoder,
@@ -17,7 +17,7 @@ from colab_patch_intro_outro import (
     load_config,
     probe_keyframes,
     probe_timescale,
-    resolve_audio_path,
+    process_clips_to_4k_norm,
 )
 
 
@@ -82,12 +82,36 @@ def extract_copy(src: Path, start_s: float, end_s: float, dst: Path):
     ], check=True)
 
 
+def find_clean_clip(prefix: str, search_dirs: list[Path]) -> Path | None:
+    for d in search_dirs:
+        if d.exists():
+            matches = sorted(d.glob(f"{prefix}*.mp4"))
+            if matches:
+                return matches[0]
+    return None
+
+
+def find_audio(cfg: dict, search_dirs: list[Path], fallback_video: Path) -> Path:
+    configured = Path(cfg["paths"]["audio_file"])
+    if configured.exists():
+        return configured
+    for d in [configured.parent, *search_dirs]:
+        if d.exists():
+            mp3s = sorted(d.glob("*.mp3"))
+            if mp3s:
+                return mp3s[0]
+    print(f"[V3] Aviso: no se encontró .mp3, reutilizando pista de audio de {fallback_video.name}", flush=True)
+    return fallback_video
+
+
 def main():
     parser = argparse.ArgumentParser(description="Parche v3: corte 20-31s, textos grandes con reborde negro, fundidos largos y slow-mo en 3:41-3:47 + final")
     parser.add_argument("--config", default="config.yaml")
     parser.add_argument("--v2-video", default="output/aftermovie_4k_final_v2.mp4")
+    parser.add_argument("--clips-dir", default="/content/drive/MyDrive/Aftermovie_Input/clips_v3")
     parser.add_argument("--rife-dir", default="/content/Practical-RIFE")
     parser.add_argument("--rife-model", default="/content/Practical-RIFE/train_log")
+    parser.add_argument("--esrgan-weights", default="")
     parser.add_argument("--out-file", default="output/aftermovie_4k_final_v3.mp4")
     parser.add_argument("--drive-out-dir", default="/content/drive/MyDrive/Aftermovie_Output")
     args = parser.parse_args()
@@ -103,9 +127,10 @@ def main():
         assert drive_v2.exists(), f"No se encontró {v2_path} ni {drive_v2}"
         v2_path = drive_v2
 
-    norm_dir = work_dir / "clips_norm"
-    existing_norm = sorted(norm_dir.glob("*.mp4"))
-    assert len(existing_norm) >= 3, f"Se necesitan clips limpios 01, 02 y 42 en {norm_dir}"
+    esrgan_w = args.esrgan_weights
+    if not esrgan_w:
+        found_w = sorted(glob.glob("/content/weights/*.pth"))
+        esrgan_w = found_w[0] if found_w else ""
 
     w, h = cfg["video"]["final_resolution"]
     fps = int(cfg["video"]["fps"])
@@ -116,20 +141,70 @@ def main():
     codec = "h264_nvenc" if "h264_nvenc" in gpu_enc else "libx264"
     enc_args = build_encode_args(codec, crf, timescale)
 
+    cg = cfg["video"]["color_grade"]
+    eq_filter = (
+        f",eq=contrast={cg['contrast']}:saturation={cg['saturation']}:brightness={cg['brightness']}"
+        if cg["enabled"] else ""
+    )
+
     _, _, _, v2_dur = probe_video_info(v2_path)
     kfs = probe_keyframes(v2_path)
     print(f"[V3] Video base: {v2_path} ({v2_dur:.2f}s) | codec={codec} | timescale={timescale}", flush=True)
 
-    # Duraciones exactas de 01+02 y 42 en v2
-    intro_dur = sum(probe_video_info(p)[3] for p in existing_norm[:2])
-    must_src = existing_norm[-1]
-    _, _, _, must_v2_dur = probe_video_info(must_src)
+    # Localizar clips limpios (sin subtítulos) para 01, 02 y 42
+    norm_dir = work_dir / "clips_norm"
+    c01_norm = find_clean_clip("01_", [norm_dir])
+    c02_norm = find_clean_clip("02_", [norm_dir])
+    c42_norm = find_clean_clip("42_", [norm_dir])
+
+    raw_search = [
+        Path(args.clips_dir),
+        Path("/content/drive/MyDrive/Aftermovie_Input/clips_v3_para_drive"),
+        Path("/content/drive/MyDrive/Aftermovie_Input/clips_trimmed"),
+        Path("/content/drive/MyDrive/Aftermovie_Input"),
+        work_dir / "clips_trimmed",
+    ]
+
+    if c01_norm and c02_norm and c42_norm:
+        print("[V3] Usando clips limpios existentes de work/clips_norm/.", flush=True)
+        intro_sources = [c01_norm, c02_norm]
+        intro_dur = sum(probe_video_info(p)[3] for p in intro_sources)
+        must_is_already_085 = True
+        must_src_for_rife = c42_norm
+        _, _, _, must_v2_dur = probe_video_info(c42_norm)
+    else:
+        c01_raw = find_clean_clip("01_", raw_search)
+        c02_raw = find_clean_clip("02_", raw_search)
+        c42_raw = find_clean_clip("42_", raw_search)
+        assert c01_raw and c02_raw and c42_raw, (
+            "Faltan los 3 clips limpios (01_*, 02_* y 42_*) para regenerar inicio/final sin doble texto. "
+            f"Sube la carpeta work/clips_v3_para_drive a {args.clips_dir} en Google Drive."
+        )
+        assert esrgan_w and Path(esrgan_w).exists(), "Ejecuta la Celda 2 primero para descargar RIFE y Real-ESRGAN."
+        print(f"[V3] Sesión nueva: procesando solo 01, 02 y 42 limpios desde {c01_raw.parent}...", flush=True)
+        _, _, _, raw_42_dur = probe_video_info(c42_raw)
+        must_v2_dur = raw_42_dur / float(cfg["narrative_rules"].get("must_slowmo_factor", 0.85))
+        norm_3 = process_clips_to_4k_norm(
+            [(c01_raw, 0.5), (c02_raw, 0.5), (c42_raw, 0.5)],
+            v3_dir / "clean_slowmo",
+            v3_dir / "clean_up",
+            v3_dir / "clean_norm",
+            Path(args.rife_dir),
+            Path(args.rife_model),
+            esrgan_w,
+            w, h, fps, eq_filter, enc_args, gpu_enc, device,
+        )
+        intro_sources = norm_3[:2]
+        intro_dur = sum(probe_video_info(p)[3] for p in intro_sources)
+        must_is_already_085 = False
+        must_src_for_rife = norm_3[2]
+
     must_start_v2 = v2_dur - must_v2_dur
 
     # --- 1. Intro limpio (01+02) con fundido desde negro largo (3.5s) y texto grande fijo con reborde negro ---
     print("[V3] 1/5 Intro: fundido desde negro 3.5s + texto grande fijo con reborde negro...", flush=True)
     intro_concat = work_dir / "v3_intro_concat.txt"
-    intro_concat.write_text("\n".join(f"file '{p.resolve().as_posix()}'" for p in existing_norm[:2]), encoding="utf-8")
+    intro_concat.write_text("\n".join(f"file '{p.resolve().as_posix()}'" for p in intro_sources), encoding="utf-8")
 
     font_name = cfg["typography"].get("font_name", "Georgia")
     intro_ass = work_dir / "v3_intro.ass"
@@ -170,15 +245,14 @@ def main():
         extract_reencode(v2_path, k2, 221.0, seg_04b, fps, enc_args)
         segments.append(seg_04b)
 
-    # --- 3. RIFE slow-mo en 3:41-3:47 (221s-227s -> 0.5x) y en clip final (42_MUST -> 0.6x adicional = ~0.5x total) ---
-    print("[V3] 3/5 Aplicando RIFE slow-mo a 3:41-3:47 y al clip final...", flush=True)
+    # --- 3. RIFE slow-mo en 3:41-3:47 (221s-227s -> 0.5x) y en clip final si venía a 0.85x ---
+    print("[V3] 3/5 Aplicando RIFE slow-mo a 3:41-3:47 (y al cierre si aplica)...", flush=True)
     raw_341_347 = v3_dir / "raw_341_347.mp4"
     extract_reencode(v2_path, 221.0, 227.0, raw_341_347, fps, enc_args)
 
     rife_model = load_rife_model(Path(args.rife_dir), Path(args.rife_model))
     seg_05_slow341 = v3_dir / "05_slow_341_347.mp4"
     run_rife_clip(rife_model, raw_341_347, seg_05_slow341, float(fps), 0.5, fps, [*enc_args], device)
-    # Normalizar timescale exacto
     seg_05_norm = v3_dir / "05_slow_341_347_norm.mp4"
     subprocess.run([
         "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
@@ -186,8 +260,11 @@ def main():
     ], check=True)
     segments.append(seg_05_norm)
 
-    must_slow_raw = v3_dir / "must_rife_06x.mp4"
-    run_rife_clip(rife_model, must_src, must_slow_raw, float(fps), 0.6, fps, [*enc_args], device)
+    if must_is_already_085:
+        must_slow_ready = v3_dir / "must_rife_06x.mp4"
+        run_rife_clip(rife_model, must_src_for_rife, must_slow_ready, float(fps), 0.6, fps, [*enc_args], device)
+    else:
+        must_slow_ready = must_src_for_rife
 
     del rife_model
     if device.type == "cuda":
@@ -210,9 +287,9 @@ def main():
         extract_reencode(v2_path, max(k4, k3), must_start_v2, seg_06c, fps, enc_args)
         segments.append(seg_06c)
 
-    # --- 4. Cierre final (MUST) más lento (~0.5x real), texto más grande con reborde negro fijo y fundido largo (4.5s) ---
+    # --- 4. Cierre final (MUST) a 0.5x real, texto grande con reborde negro fijo y fundido largo (4.5s) ---
     print("[V3] 4/5 Cierre: texto grande fijo con reborde negro + fundido a negro 4.5s...", flush=True)
-    _, _, _, must_new_dur = probe_video_info(must_slow_raw)
+    _, _, _, must_new_dur = probe_video_info(must_slow_ready)
     outro_ass = work_dir / "v3_outro.ass"
     write_bordered_ass(
         outro_ass, w, h, font_name, 148, 104, 7,
@@ -228,7 +305,7 @@ def main():
     seg_07_outro = v3_dir / "07_outro.mp4"
     subprocess.run([
         "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-        "-i", str(must_slow_raw),
+        "-i", str(must_slow_ready),
         "-vf", f"fade=t=out:st={fade_out_start:.3f}:d={fade_out_dur:.3f},ass={outro_ass.as_posix()},fps={fps},format=yuv420p",
         *enc_args, "-an", str(seg_07_outro),
     ], check=True)
@@ -239,7 +316,8 @@ def main():
     concat_file = work_dir / "v3_concat.txt"
     concat_file.write_text("\n".join(f"file '{p.resolve().as_posix()}'" for p in segments), encoding="utf-8")
 
-    audio_path = resolve_audio_path(cfg)
+    audio_search = [*raw_search, Path("/content/drive/MyDrive/Aftermovie_Input/audio")]
+    audio_path = find_audio(cfg, audio_search, v2_path)
     fade_out_audio = float(cfg.get("audio", {}).get("fade_out_sec", 2.5))
     fade_start_audio = max(0.0, total_dur - fade_out_audio)
     af_filter = f"atrim=0:{total_dur:.3f},asetpts=PTS-STARTPTS,afade=t=out:st={fade_start_audio:.3f}:d={fade_out_audio:.3f}"
