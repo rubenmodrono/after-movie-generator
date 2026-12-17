@@ -3,3 +3,4 @@ numpy>=1.26.0
 scenedetect[opencv]>=0.6.4
 PyYAML>=6.0.1
 Pillow>=10.3.0
+librosa>=0.10.0

@@ -1,0 +1,11 @@
+{
+  "audio_file": "input/audio/traumer - hoodlum.mp3",
+  "duration_s": 360.2,
+  "bpm": 123.05,
+  "beats_per_cut": 12,
+  "seconds_per_beat": 0.4876,
+  "slowmo_factor": 0.5,
+  "ideal_final_clip_sec": 5.85,
+  "ideal_raw_clip_sec": 2.92,
+  "beat_count": 740
+}

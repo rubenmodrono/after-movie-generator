@@ -1,13 +1,21 @@
-# Videos en bruto (pesados)
+# Videos en bruto y pistas de audio (pesados / privados - subir a Drive, no a Git)
 input/raw_videos/*.mp4
 input/raw_videos/*.mov
 input/raw_videos/*.mkv
 input/raw_videos/*.avi
+input/audio/*.mp3
+input/audio/*.wav
 
-# Temporales y renders pesados
+# Temporales, clips privados y renders pesados
+work/clips_trimmed/
 work/clips_slowmo/
 work/clips_upscaled/
 work/clips_norm/
+work/discarded/
+work/scenes_meta.json
+work/concat.txt
+work/titles.ass
+work/all_scenes_cache.json
 output/*.mp4
 
 # Python

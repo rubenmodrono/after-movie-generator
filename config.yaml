@@ -5,10 +5,14 @@ project:
 
 paths:
   raw_videos_dir: "input/raw_videos"
-  audio_file: "input/audio/track.mp3"
+  audio_file: "input/audio/traumer - hoodlum.mp3"
   work_dir: "work"
   output_dir: "output"
   font_path: "assets/fonts/JetBrainsMono-Bold.ttf"
+
+audio:
+  beats_per_cut: 12
+  fade_out_sec: 2.5
 
 video:
   draft_resolution: [1080, 1920]
@@ -26,9 +30,12 @@ video:
 
 narrative_rules:
   intro_prefix: "INTRO_"
-  intro_max_clips: 2
+  intro_max_clips: 3
   must_include_prefix: "MUST_"
-  max_highlight_clips: 14
+  must_start_sec: 46.0
+  must_duration_sec: 12.5
+  must_slowmo_factor: 0.85
+  max_highlight_clips: 38
   raw_clip_duration: 2.2        # Segundos originales antes de slow-mo (0.5x -> ~4.4s finales)
 
 selection:
@@ -49,10 +56,12 @@ upscale:
 
 typography:
   enabled: true
-  intro_title: "HAPPY BDAY // AFTERMOVIE"
-  intro_subtitle: "LIVE SESSION"
-  outro_title: "THANKS FOR DANCING"
+  font_name: "Georgia"
+  intro_title: "AFTERMOVIE CANOS DEC-2026"
+  intro_subtitle: "Happy B'Day @nice_klamity"
+  outro_title: "Thanks for Dancing..."
+  outro_subtitle: "See you soon"
   font_color: "white"
-  font_size_draft: 56
-  font_size_final: 112
+  font_size_draft: 48
+  font_size_final: 96
   safe_zone_margin_y: 220
